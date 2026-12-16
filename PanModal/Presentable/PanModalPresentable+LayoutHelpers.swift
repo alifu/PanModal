@@ -27,11 +27,7 @@ extension PanModalPresentable where Self: UIViewController {
      Gives us the safe area inset from the top.
      */
     var topLayoutOffset: CGFloat {
-
-        guard let rootVC = rootViewController
-            else { return 0}
-
-        if #available(iOS 11.0, *) { return rootVC.view.safeAreaInsets.top } else { return rootVC.topLayoutGuide.length }
+        return windowSafeAreaInsets.top
     }
 
     /**
@@ -39,11 +35,7 @@ extension PanModalPresentable where Self: UIViewController {
      Gives us the safe area inset from the bottom.
      */
     var bottomLayoutOffset: CGFloat {
-
-       guard let rootVC = rootViewController
-            else { return 0}
-
-        if #available(iOS 11.0, *) { return rootVC.view.safeAreaInsets.bottom } else { return rootVC.bottomLayoutGuide.length }
+        return windowSafeAreaInsets.bottom
     }
 
     /**
@@ -101,19 +93,47 @@ extension PanModalPresentable where Self: UIViewController {
             return bottomYPos - height
         case .intrinsicHeight:
             view.layoutIfNeeded()
-            let targetSize = CGSize(width: (presentedVC?.containerView?.bounds ?? UIScreen.main.bounds).width,
+            let targetSize = CGSize(width: availableWidth,
                                     height: UIView.layoutFittingCompressedSize.height)
             let intrinsicHeight = view.systemLayoutSizeFitting(targetSize).height
             return bottomYPos - (intrinsicHeight + bottomLayoutOffset)
         }
     }
 
-    private var rootViewController: UIViewController? {
+    /**
+     The safe area insets of the window the modal is shown in.
 
-        guard let application = UIApplication.value(forKeyPath: #keyPath(UIApplication.shared)) as? UIApplication
-            else { return nil }
+     The window is found from the modal itself, then from the view controller presenting it,
+     and finally from the active scene. The app's "key window" is deliberately not used:
+     another window (an alert or the keyboard, for example) can be key, which has
+     a different safe area.
+     */
+    private var windowSafeAreaInsets: UIEdgeInsets {
+        return hostWindow?.safeAreaInsets ?? .zero
+    }
 
-        return application.keyWindow?.rootViewController
+    /**
+     Width available to the modal, used to measure its intrinsic height
+     */
+    private var availableWidth: CGFloat {
+        return presentedVC?.containerView?.bounds.width
+            ?? hostWindow?.bounds.width
+            ?? view.bounds.width
+    }
+
+    private var hostWindow: UIWindow? {
+        return view.window
+            ?? presentedVC?.presentingViewController.view.window
+            ?? activeSceneWindow
+    }
+
+    private var activeSceneWindow: UIWindow? {
+        let windows = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .filter { $0.activationState == .foregroundActive }
+            .flatMap { $0.windows }
+
+        return windows.first(where: { $0.isKeyWindow }) ?? windows.first
     }
 
 }

@@ -31,7 +31,7 @@ public protocol PanModalPresentable: AnyObject {
     /**
      The offset between the top of the screen and the top of the pan modal container view.
 
-     Default value is the topLayoutGuide.length + 21.0.
+     Default value is the window's top safe area inset + 21.0.
      */
     var topOffset: CGFloat { get }
 

@@ -40,6 +40,7 @@ open class PanModalPresentationController: UIPresentationController {
         static let indicatorYOffset = CGFloat(8.0)
         static let snapMovementSensitivity = CGFloat(0.7)
         static let dragIndicatorSize = CGSize(width: 36.0, height: 5.0)
+        static let layoutTolerance = CGFloat(0.5)
     }
 
     // MARK: - Properties
@@ -73,6 +74,12 @@ open class PanModalPresentationController: UIPresentationController {
     private var scrollObserver: NSKeyValueObservation?
 
     // store the y positions so we don't have to keep re-calculating
+
+    /**
+     The size of the presented view the rounded-corner mask was last built for.
+     `.zero` until a mask has been built from a usable size.
+     */
+    private var roundedCornersMaskSize: CGSize = .zero
 
     /**
      The y value for the short form presentation state
@@ -170,6 +177,11 @@ open class PanModalPresentationController: UIPresentationController {
     override public func containerViewWillLayoutSubviews() {
         super.containerViewWillLayoutSubviews()
         configureViewLayout()
+    }
+
+    override public func containerViewDidLayoutSubviews() {
+        super.containerViewDidLayoutSubviews()
+        syncPresentedViewWithContainer()
     }
 
     override public func presentationTransitionWillBegin() {
@@ -351,12 +363,62 @@ private extension PanModalPresentationController {
             addDragIndicatorView(to: presentedView)
         }
 
+        /**
+         Size the presented view before building the mask: the presented view can be created
+         before the container has a size, and a mask built from an empty rect hides the whole view.
+         */
+        setNeedsLayoutUpdate()
+
         if presentable.shouldRoundTopCorners {
             addRoundedCorners(to: presentedView)
         }
 
-        setNeedsLayoutUpdate()
         adjustPanContainerBackgroundColor()
+    }
+
+    /**
+     Keeps the presented view's size and rounded-corner mask in step with the container.
+
+     UIKit can ask for the presented view before the container has been laid out, and the mask
+     is built from the presented view's bounds, so both have to follow later layout passes.
+     Only a collapsed or differently-wide presented view is resized, so the height changes made
+     while bouncing the scroll view are left alone.
+     */
+    func syncPresentedViewWithContainer() {
+
+        guard
+            let containerView = containerView,
+            containerView.panContainerView != nil
+            else { return }
+
+        let size = presentedView.bounds.size
+        let isCollapsed = size.width <= 0 || size.height <= 0
+        let isWidthStale = abs(size.width - containerView.bounds.width) > Constants.layoutTolerance
+
+        if isCollapsed || isWidthStale {
+            adjustPresentedViewFrame()
+        }
+
+        refreshRoundedCornersIfNeeded()
+    }
+
+    /**
+     Rebuilds the rounded-corner mask when it has never been built from a usable size,
+     or when the presented view's width has changed since it was built.
+     */
+    func refreshRoundedCornersIfNeeded() {
+
+        guard presentable?.shouldRoundTopCorners == true else { return }
+
+        let size = presentedView.bounds.size
+        guard size.width > 0, size.height > 0 else { return }
+
+        let isMaskMissing = roundedCornersMaskSize.width <= 0
+        let isMaskWidthStale = abs(roundedCornersMaskSize.width - size.width) > Constants.layoutTolerance
+
+        if isMaskMissing || isMaskWidthStale {
+            addRoundedCorners(to: presentedView)
+        }
     }
 
     /**
@@ -454,15 +516,13 @@ private extension PanModalPresentationController {
          Set the appropriate contentInset as the configuration within this class
          offsets it
          */
-        scrollView.contentInset.bottom = presentingViewController.bottomLayoutGuide.length
+        scrollView.contentInset.bottom = (presentedViewController as? PanModalPresentable.LayoutType)?.bottomLayoutOffset ?? 0
 
         /**
          As we adjust the bounds during `handleScrollViewTopBounce`
          we should assume that contentInsetAdjustmentBehavior will not be correct
          */
-        if #available(iOS 11.0, *) {
-            scrollView.contentInsetAdjustmentBehavior = .never
-        }
+        scrollView.contentInsetAdjustmentBehavior = .never
     }
 
 }
@@ -842,6 +902,10 @@ private extension PanModalPresentationController {
      because we render the dragIndicator outside of view bounds
      */
     func addRoundedCorners(to view: UIView) {
+
+        // A mask built from an empty rect clips the whole view away
+        guard view.bounds.width > 0, view.bounds.height > 0 else { return }
+
         let radius = presentable?.cornerRadius ?? 0
         let path = UIBezierPath(roundedRect: view.bounds,
                                 byRoundingCorners: [.topLeft, .topRight],
@@ -857,10 +921,12 @@ private extension PanModalPresentationController {
         let mask = CAShapeLayer()
         mask.path = path.cgPath
         view.layer.mask = mask
+        roundedCornersMaskSize = view.bounds.size
 
         // Improve performance by rasterizing the layer
         view.layer.shouldRasterize = true
-        view.layer.rasterizationScale = UIScreen.main.scale
+        let displayScale = view.traitCollection.displayScale
+        view.layer.rasterizationScale = displayScale > 0 ? displayScale : (view.window?.screen.scale ?? 1)
     }
 
     /**

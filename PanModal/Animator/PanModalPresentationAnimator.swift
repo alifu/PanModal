@@ -74,15 +74,19 @@ public class PanModalPresentationAnimator: NSObject {
         // Calls viewWillAppear and viewWillDisappear
         fromVC.beginAppearanceTransition(false, animated: true)
         
+        let containerView = transitionContext.containerView
+        let containerHeight = containerView.bounds.height
+
         // Presents the view in shortForm position, initially
-        let yPos: CGFloat = presentable?.shortFormYPos ?? 0.0
+        let yPos = onScreenYPosition(for: presentable, containerHeight: containerHeight)
 
         // Use panView as presentingView if it already exists within the containerView
-        let panView: UIView = transitionContext.containerView.panContainerView ?? toVC.view
+        let panView: UIView = containerView.panContainerView ?? toVC.view
 
         // Move presented view offscreen (from the bottom)
-        panView.frame = transitionContext.finalFrame(for: toVC)
-        panView.frame.origin.y = transitionContext.containerView.frame.height
+        let finalFrame = transitionContext.finalFrame(for: toVC)
+        panView.frame = finalFrame.isEmpty ? containerView.bounds : finalFrame
+        panView.frame.origin.y = containerHeight
 
         // Haptic feedback
         if presentable?.isHapticFeedbackEnabled == true {
@@ -115,14 +119,34 @@ public class PanModalPresentationAnimator: NSObject {
         let presentable = panModalLayoutType(from: transitionContext)
         let panView: UIView = transitionContext.containerView.panContainerView ?? fromVC.view
 
+        let containerHeight = transitionContext.containerView.bounds.height
+
         PanModalAnimator.animate({
-            panView.frame.origin.y = transitionContext.containerView.frame.height
+            panView.frame.origin.y = containerHeight
         }, config: presentable) { didComplete in
             fromVC.view.removeFromSuperview()
             // Calls viewDidAppear and viewDidDisappear
             toVC.endAppearanceTransition()
             transitionContext.completeTransition(didComplete)
         }
+    }
+
+    /**
+     The y position the view is presented at: the short form position, unless that would
+     leave the view below the bottom of the container (for example, a short form height
+     that is too small). The view then falls back to the long form position, and to the
+     top of the container if that is off-screen too, so it can never be presented out of sight.
+     */
+    private func onScreenYPosition(for presentable: PanModalPresentable.LayoutType?, containerHeight: CGFloat) -> CGFloat {
+
+        guard let presentable = presentable
+            else { return 0.0 }
+
+        let shortFormYPos = presentable.shortFormYPos
+        if shortFormYPos < containerHeight { return shortFormYPos }
+
+        let longFormYPos = presentable.longFormYPos
+        return longFormYPos < containerHeight ? longFormYPos : 0.0
     }
 
     /**
